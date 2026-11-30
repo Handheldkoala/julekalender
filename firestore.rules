@@ -1,0 +1,35 @@
+    // ---------------- Julekalender (advent_*) ----------------
+    // Paste this block INSIDE "match /databases/{database}/documents { ... }" of the Lift Log rules,
+    // right before its last two closing braces. The full merged file is firestore.full.rules.
+    function advOwner() {
+      return signedIn() && get(/databases/$(database)/documents/advent_config/owner).data.uid == me();
+    }
+    function advMember() {
+      return signedIn() && exists(/databases/$(database)/documents/advent_members/$(me()));
+    }
+
+    // The first account to claim the calendar becomes its owner; nobody can change that afterwards.
+    match /advent_config/owner {
+      allow get: if signedIn();
+      allow create: if signedIn() && request.resource.data.keys().hasOnly(['uid']) && request.resource.data.uid == me();
+    }
+    match /advent_config/settings {
+      allow get: if advOwner() || advMember();
+      allow write: if advOwner();
+    }
+    // Viewers: the owner adds and removes them; a viewer may only add to their own "opened" list.
+    match /advent_members/{uid} {
+      allow get: if signedIn() && (me() == uid || advOwner());
+      allow list, create, delete: if advOwner();
+      allow update: if advOwner() || (signedIn() && me() == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['opened']));
+    }
+    // A day and its photos reach a viewer only once that day's date has come.
+    match /advent_days/{d} {
+      allow read: if advOwner() || (advMember() && resource.data.unlockAt <= request.time);
+      allow write: if advOwner();
+    }
+    match /advent_photos/{p} {
+      allow read: if advOwner() || (advMember() && resource.data.unlockAt <= request.time);
+      allow write: if advOwner();
+    }
