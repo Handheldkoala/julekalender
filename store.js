@@ -1,6 +1,6 @@
 'use strict';
 /* Julekalender data layer.
-   Firebase (shared with the Lift Log project, but every collection here starts with "advent_"):
+   Firebase project julekalender-68de4 (collections start with "advent_"):
      advent_config/owner      {uid}                       who edits the calendar (claimed once)
      advent_config/settings   {title, name, coverLeft, coverRight, birthday}
      advent_members/{uid}     {name, email, opened:[n]}   accounts that may view the calendar
@@ -10,12 +10,12 @@
    Add ?demo=owner or ?demo=far to the address to try the app with made-up data and no account. */
 
 const FB_CONFIG = {
-  apiKey: 'AIzaSyBU10g7hslXAnV0GinIkN2fo5MBvBwHZ1A',
-  authDomain: 'liftlog-5baa0.firebaseapp.com',
-  projectId: 'liftlog-5baa0',
-  storageBucket: 'liftlog-5baa0.firebasestorage.app',
-  messagingSenderId: '825907351672',
-  appId: '1:825907351672:web:d449d69cf08f89bab15d8d',
+  apiKey: 'AIzaSyBOUXbkVBhY6tE2RM9w1DAZgBcLuuWFQ5o',
+  authDomain: 'julekalender-68de4.firebaseapp.com',
+  projectId: 'julekalender-68de4',
+  storageBucket: 'julekalender-68de4.firebasestorage.app',
+  messagingSenderId: '593653263996',
+  appId: '1:593653263996:web:d2d4d2681138f0d00e63f9',
 };
 const FB_V = '11.0.2';
 const P = 'advent_';

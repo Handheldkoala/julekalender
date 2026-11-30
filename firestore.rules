@@ -1,6 +1,9 @@
-    // ---------------- Julekalender (advent_*) ----------------
-    // Paste this block INSIDE "match /databases/{database}/documents { ... }" of the Lift Log rules,
-    // right before its last two closing braces. The full merged file is firestore.full.rules.
+rules_version = '2';
+// Julekalender: Firebase console -> Firestore Database -> Rules -> paste -> Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
     function advOwner() {
       return signedIn() && get(/databases/$(database)/documents/advent_config/owner).data.uid == me();
     }
@@ -33,3 +36,5 @@
       allow read: if advOwner() || (advMember() && resource.data.unlockAt <= request.time);
       allow write: if advOwner();
     }
+  }
+}
