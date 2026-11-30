@@ -29,6 +29,26 @@ function spring(response = 0.4, bounce = 0) {
 }
 const project = (v, d = 0.998) => (v / 1000) * d / (1 - d);
 
+/* ---------- Sounds (Web Audio: decoded once, played on the same frame as the motion) ---------- */
+const Sound = {
+  ctx: null, buf: {}, vol: { open: 0.55, chime: 0.35, locked: 0.6 },
+  unlock() {
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    this.ctx = new AC();
+    for (const k of Object.keys(this.vol)) {
+      fetch(`sounds/${k}.wav`).then(r => r.arrayBuffer()).then(a => new Promise((ok, no) => this.ctx.decodeAudioData(a, ok, no))).then(b => { this.buf[k] = b; }).catch(() => {});
+    }
+  },
+  play(k, delay = 0, offset = 0) {
+    const c = this.ctx, b = this.buf[k]; if (!c || !b) return;
+    const s = c.createBufferSource(), g = c.createGain(); g.gain.value = this.vol[k];
+    s.buffer = b; s.connect(g).connect(c.destination); s.start(c.currentTime + delay, offset);
+  },
+};
+// Browsers only allow sound after a touch, so wake the audio on the first one.
+addEventListener('pointerdown', () => Sound.unlock(), { passive: true });
+
 /* ---------- Small UI helpers ---------- */
 let toastT;
 function toast(msg, ms = 2600) {
@@ -171,7 +191,7 @@ function tapTile(b, n) {
     b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake');
     const k = S.preview ? n - S.count : daysUntil(n);
     toast(k <= 1 ? `Låge ${n} åbner i morgen` : `Låge ${n} åbner om ${k} dage`);
-    navigator.vibrate?.(12);
+    navigator.vibrate?.(12); Sound.play('locked');
     return;
   }
   if (S.opened.has(n)) return openSheet(n, b);
@@ -181,7 +201,7 @@ function tapTile(b, n) {
   if (!S.preview) store.markOpened(n);
   const sp = spring(0.55, 0.12);
   const a = door.animate([{ transform: 'rotateY(0deg)' }, { transform: 'rotateY(-118deg)' }], { ...sp, fill: 'forwards' });
-  navigator.vibrate?.(8);
+  navigator.vibrate?.(8); Sound.play('open', 0, 0.45); Sound.play('chime', 0.38);
   setTimeout(() => openSheet(n, b, true), reduced ? 80 : 380);
   a.finished.then(() => { b.classList.add('opened'); b.insertAdjacentHTML('beforeend', `<span class="badge">${n}</span>`); a.cancel(); renderSub(); });
 }
