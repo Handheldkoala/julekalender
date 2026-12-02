@@ -8,7 +8,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const store = makeStore();
 const S = { role: 'none', settings: { ...DEFAULT_SETTINGS }, days: {}, opened: new Set(), count: 0, preview: false, members: [] };
-const ORDER = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 24, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
+// Hatches in a fixed scrambled order (shuffled once); 24 keeps the wide drawer in the middle.
+const ORDER = [21, 4, 2, 13, 7, 14, 11, 12, 3, 23, 15, 24, 9, 16, 19, 22, 18, 8, 17, 5, 1, 10, 20, 6];
 
 /* ---------- Springs (Apple-style damping + response, as CSS linear() easing) ---------- */
 const LINEAR_OK = typeof CSS !== 'undefined' && CSS.supports('transition-timing-function', 'linear(0, 1)');
@@ -246,9 +247,11 @@ async function openSheet(n, tile, fresh) {
   animateSheet(true, tile);
   if ((n === 1 || n === 24) && fresh) setTimeout(() => confetti(), reduced ? 0 : 350);
 
+  shPhotos = d.thumb ? [d.thumb] : [];
   if (count) {
     const photos = await store.getPhotos(n, count);
     if (sheetN !== n) return;
+    if (photos.length) shPhotos = photos;
     const slides = gal.querySelectorAll('.slide');
     photos.forEach((src, i) => {
       const s = slides[i]; if (!s) return;
@@ -260,6 +263,12 @@ async function openSheet(n, tile, fresh) {
   }
   $('#shClose').focus({ preventScroll: true });
 }
+let shPhotos = [];
+$('#gallery').addEventListener('click', e => {
+  const s = e.target.closest('.slide'); if (!s || !shPhotos.length) return;
+  const i = [...$('#gallery').children].indexOf(s);
+  Lightbox.open(shPhotos, Math.min(i, shPhotos.length - 1), sheetN);
+});
 $('#gallery').addEventListener('scroll', () => {
   const g = $('#gallery'), i = Math.round(g.scrollLeft / g.clientWidth);
   $('#dots').querySelectorAll('i').forEach((d, k) => d.classList.toggle('on', k === i));
@@ -301,7 +310,187 @@ async function closeSheet(fromY = 0) {
 }
 $('#shClose').onclick = () => closeSheet();
 $('#scrim').onclick = () => closeSheet();
-addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#editor').hidden) closeEditor(); else closeSheet(); } });
+addEventListener('keydown', e => {
+  if (!$('#lb').hidden) { if (e.key === 'Escape') Lightbox.close(); else if (e.key === 'ArrowRight') Lightbox.go(1); else if (e.key === 'ArrowLeft') Lightbox.go(-1); return; }
+  if (e.key === 'Escape') { if (!$('#editor').hidden) closeEditor(); else closeSheet(); }
+});
+
+/* ---------- Fullscreen photo viewer: pinch / double-tap to zoom, swipe between photos, pull down to close ---------- */
+function dataUrlToFile(src, name) {
+  const [head, body] = src.split(',');
+  const type = (head.match(/data:([^;]+)/) || [])[1] || 'image/jpeg';
+  const bin = atob(body), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return new File([u], name + (type.includes('png') ? '.png' : '.jpg'), { type });
+}
+const Lightbox = {
+  photos: [], i: 0, n: 0, s: 1, x: 0, y: 0,
+  get lb() { return $('#lb'); }, get img() { return $('#lbImg'); },
+  open(photos, i, n) {
+    Object.assign(this, { photos, i, n });
+    this.lb.hidden = false;
+    this.show(false);
+    this.lb.animate([{ opacity: 0 }, { opacity: 1 }], { duration: reduced ? 120 : 220, easing: 'ease-out' });
+    this.img.animate([{ transform: 'scale(0.92)' }, { transform: 'none' }], spring(0.4, 0));
+    const hint = $('#lbHint'); hint.classList.remove('gone');
+    clearTimeout(this.hintT); this.hintT = setTimeout(() => hint.classList.add('gone'), 2600);
+  },
+  async close() {
+    if (this.lb.hidden) return;
+    await this.lb.animate([{ opacity: 1 }, { opacity: 0 }], { duration: reduced ? 100 : 200, easing: 'ease-in' }).finished;
+    this.lb.hidden = true; this.img.getAnimations().forEach(a => a.cancel()); this.reset();
+  },
+  show() {
+    this.img.src = this.photos[this.i];
+    this.img.alt = `Billede ${this.i + 1} fra ${dayLabel(this.n)}`;
+    $('#lbCount').textContent = this.photos.length > 1 ? `${this.i + 1} / ${this.photos.length}` : dayLabel(this.n);
+    $('#lbPrev').hidden = $('#lbNext').hidden = this.photos.length < 2;
+    this.reset();
+  },
+  go(d, fromX = 0) {
+    const j = this.i + d;
+    if (j < 0 || j >= this.photos.length) { this.settle(); return; }
+    const W = innerWidth;
+    this.img.animate([{ transform: `translateX(${fromX}px)` }, { transform: `translateX(${-d * W}px)`, opacity: 0.3 }], { duration: 180, easing: 'ease-in' }).finished.then(() => {
+      this.i = j; this.show();
+      this.img.animate([{ transform: `translateX(${d * W * 0.4}px)`, opacity: 0.3 }, { transform: 'none', opacity: 1 }], spring(0.38, 0));
+    });
+  },
+  reset() { this.s = 1; this.x = 0; this.y = 0; this.apply(); this.lb.style.setProperty('--bg', '1'); },
+  apply() { this.img.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.s})`; },
+  // Displayed (contain-fitted) image size at scale 1.
+  fit() {
+    const W = innerWidth, H = innerHeight, iw = this.img.naturalWidth || W, ih = this.img.naturalHeight || H;
+    const k = Math.min(W / iw, H / ih); return { W, H, w: iw * k, h: ih * k };
+  },
+  clamp(s, x, y) {
+    const { W, H, w, h } = this.fit();
+    const mx = Math.max(0, (w * s - W) / 2), my = Math.max(0, (h * s - H) / 2);
+    return [Math.min(mx, Math.max(-mx, x)), Math.min(my, Math.max(-my, y))];
+  },
+  settle() {
+    const from = this.img.style.transform;
+    let s = Math.min(5, Math.max(1, this.s)); let [x, y] = this.clamp(s, this.x, this.y);
+    if (s === 1) { x = 0; y = 0; }
+    Object.assign(this, { s, x, y }); this.apply();
+    this.img.animate([{ transform: from }, { transform: this.img.style.transform }], spring(0.35, 0));
+    this.lb.style.setProperty('--bg', '1');
+  },
+  // Zoom to scale s keeping the screen point (px, py) still.
+  zoomAt(s, px, py, animate) {
+    const cx = px - innerWidth / 2, cy = py - innerHeight / 2, r = s / this.s;
+    const from = this.img.style.transform;
+    this.x = cx - (cx - this.x) * r; this.y = cy - (cy - this.y) * r; this.s = s;
+    if (animate) { [this.x, this.y] = s === 1 ? [0, 0] : this.clamp(s, this.x, this.y); this.apply(); this.img.animate([{ transform: from }, { transform: this.img.style.transform }], spring(0.38, 0)); }
+    else this.apply();
+  },
+  save() {
+    const src = this.photos[this.i]; if (!src) return;
+    const name = `julekalender-${this.n}-${this.i + 1}`;
+    let file; try { file = dataUrlToFile(src, name); } catch { file = null; }
+    if (file && navigator.canShare?.({ files: [file] })) {
+      // On iPhone this opens the share sheet, where "Gem billede" puts it in Photos.
+      navigator.share({ files: [file] }).catch(() => {});
+      return;
+    }
+    const a = document.createElement('a'); a.href = src; a.download = file?.name || name + '.jpg';
+    document.body.append(a); a.click(); a.remove();
+    toast('Billedet er hentet');
+  },
+};
+(() => {
+  const stage = $('#lbStage'), lb = $('#lb');
+  const P = new Map(); let g = null, lastTap = 0, hist = [];
+  const pts = () => [...P.values()];
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  stage.addEventListener('pointerdown', e => {
+    try { stage.setPointerCapture(e.pointerId); } catch {}
+    P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    Lightbox.img.getAnimations().forEach(a => a.cancel());
+    const L = Lightbox;
+    if (P.size === 2) {
+      const [a, b] = pts(), m = mid(a, b);
+      g = { kind: 'pinch', d0: dist(a, b), s0: L.s, x0: L.x, y0: L.y, m0: m };
+    } else if (P.size === 1) {
+      g = { kind: 'pending', sx: e.clientX, sy: e.clientY, x0: L.x, y0: L.y, t: e.timeStamp, moved: false };
+      hist = [{ x: e.clientX, y: e.clientY, t: e.timeStamp }];
+    }
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!P.has(e.pointerId) || !g) return;
+    P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const L = Lightbox;
+    hist.push({ x: e.clientX, y: e.clientY, t: e.timeStamp }); if (hist.length > 5) hist.shift();
+    if (g.kind === 'pinch' && P.size >= 2) {
+      const [a, b] = pts(), m = mid(a, b);
+      let s = g.s0 * dist(a, b) / g.d0;
+      if (s < 1) s = 1 - (1 - s) * 0.4; if (s > 5) s = 5 + (s - 5) * 0.3; // soft limits
+      const cx = g.m0.x - innerWidth / 2, cy = g.m0.y - innerHeight / 2, r = s / g.s0;
+      L.s = s; L.x = cx - (cx - g.x0) * r + (m.x - g.m0.x); L.y = cy - (cy - g.y0) * r + (m.y - g.m0.y);
+      L.apply(); return;
+    }
+    const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
+    if (g.kind === 'pending') {
+      if (Math.hypot(dx, dy) < 8) return;
+      g.moved = true;
+      g.kind = L.s > 1.01 ? 'pan' : Math.abs(dx) > Math.abs(dy) ? 'swipe' : (dy > 0 ? 'dismiss' : 'pan');
+    }
+    if (g.kind === 'pan') {
+      if (L.s <= 1.01) { L.y = g.y0 + dy * 0.3; L.apply(); return; }
+      const [cx, cy] = L.clamp(L.s, g.x0 + dx, g.y0 + dy);
+      // Rubber-band past the edges instead of a hard stop.
+      L.x = cx + (g.x0 + dx - cx) * 0.3; L.y = cy + (g.y0 + dy - cy) * 0.3; L.apply();
+    } else if (g.kind === 'swipe') {
+      const edge = (L.i === 0 && dx > 0) || (L.i === L.photos.length - 1 && dx < 0);
+      L.x = edge ? dx * 0.3 : dx; L.apply();
+    } else if (g.kind === 'dismiss') {
+      L.y = dy; L.x = dx * 0.4; L.s = Math.max(0.75, 1 - dy / 1600); L.apply();
+      lb.style.setProperty('--bg', String(Math.max(0.15, 1 - dy / 400)));
+    }
+  });
+  const end = e => {
+    if (!P.has(e.pointerId)) return;
+    P.delete(e.pointerId);
+    const L = Lightbox;
+    if (g?.kind === 'pinch') {
+      if (P.size === 1) { const [p] = pts(); g = { kind: 'pan', sx: p.x, sy: p.y, x0: L.x, y0: L.y }; return; }
+      g = null; L.settle(); return;
+    }
+    if (P.size || !g) return;
+    const a = hist[0], b = hist[hist.length - 1], dt = b && a && b.t > a.t ? b.t - a.t : 1;
+    const vx = b ? (b.x - a.x) / dt * 1000 : 0, vy = b ? (b.y - a.y) / dt * 1000 : 0;
+    const k = g.kind; g = null;
+    if (k === 'pending') {
+      // A tap: double-tap toggles zoom at that point.
+      if (e.timeStamp - lastTap < 300) { lastTap = 0; L.s > 1.01 ? L.zoomAt(1, e.clientX, e.clientY, true) : L.zoomAt(2.6, e.clientX, e.clientY, true); }
+      else lastTap = e.timeStamp;
+      return;
+    }
+    if (k === 'swipe') {
+      const proj = L.x + project(vx, 0.99);
+      if (proj < -innerWidth * 0.25) return L.go(1, L.x);
+      if (proj > innerWidth * 0.25) return L.go(-1, L.x);
+      return L.settle();
+    }
+    if (k === 'dismiss') {
+      if (L.y + project(vy, 0.99) > innerHeight * 0.18) {
+        const from = L.img.style.transform;
+        L.img.animate([{ transform: from }, { transform: `translate(${L.x}px, ${innerHeight}px) scale(${L.s})` }], { duration: 220, easing: 'ease-in', fill: 'forwards' });
+        return L.close();
+      }
+      return L.settle();
+    }
+    L.settle();
+  };
+  stage.addEventListener('pointerup', end);
+  stage.addEventListener('pointercancel', end);
+  stage.addEventListener('wheel', e => { e.preventDefault(); const L = Lightbox; L.zoomAt(Math.min(5, Math.max(1, L.s * Math.exp(-e.deltaY / 300))), e.clientX, e.clientY); if (L.s === 1) L.settle(); }, { passive: false });
+  $('#lbClose').onclick = () => Lightbox.close();
+  $('#lbSave').onclick = () => Lightbox.save();
+  $('#lbPrev').onclick = () => Lightbox.go(-1);
+  $('#lbNext').onclick = () => Lightbox.go(1);
+})();
 
 // Pull down to dismiss (touch), tracking the finger 1:1 and projecting the flick.
 (() => {
